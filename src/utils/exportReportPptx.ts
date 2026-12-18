@@ -1,10 +1,4 @@
 import PptxGenJS from 'pptxgenjs';
-import {
-  JANUARY_PLANNING_DAYS,
-  JANUARY_PLANNING_META,
-  NEXT_STEPS_HEADLINE,
-  NEXT_STEPS_MILESTONES,
-} from '../data/nextStepsPlan';
 import { CohortAnalysis, ReportConfig, VerdictCategory } from '../types/dashboard';
 import { getConnecteoLogoDataUri } from './connecteoLogo';
 import {
@@ -13,34 +7,7 @@ import {
   CLOSING_SLIDE_DEFAULTS,
   splitCoverTitle,
 } from './connecteoSlides';
-
-const ROADMAP_DAYS = [
-  {
-    day: 'Jour 1',
-    title: 'Relation Client',
-    summary: 'Fondamentaux expérience client, posture de service et fidélisation.',
-  },
-  {
-    day: 'Jour 2',
-    title: 'Communication',
-    summary: 'Posture vocale, référentiel DIVA, écoute active et reformulation.',
-  },
-  {
-    day: 'Jour 3',
-    title: 'Recouvrement',
-    summary: 'Profils débiteurs, structure en 7 temps et négociation ferme.',
-  },
-  {
-    day: 'Jour 4',
-    title: 'Situations Complexes',
-    summary: 'Méthode FOS, désamorçage émotionnel et protocole des 5 R.',
-  },
-  {
-    day: 'Jour 5',
-    title: 'Évaluation finale',
-    summary: 'Mises en situation évaluées, synthèse et feuille de route.',
-  },
-];
+import { resolveReportContent } from './reportOverrides';
 
 const C = {
   deepTeal: '065260',
@@ -411,12 +378,13 @@ function verdictVisual(cat: VerdictCategory): {
 }
 
 export async function exportReportToPptx(
-  analysis: CohortAnalysis,
+  rawAnalysis: CohortAnalysis,
   config: ReportConfig,
   groupLabel: string,
   todayLabel: string,
   fileName: string
 ): Promise<void> {
+  const { analysis, extras } = resolveReportContent(rawAnalysis, config);
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
   pptx.author = config.facilitator || 'Connecteo';
@@ -784,7 +752,7 @@ export async function exportReportToPptx(
 
     const colW = 2.28;
     const colGap = 0.2;
-    ROADMAP_DAYS.forEach((step, idx) => {
+    extras.roadmapDays.slice(0, 5).forEach((step, idx) => {
       const rx = 0.55 + idx * (colW + colGap);
       addTopAccentedCard(pptx, slide, rx, 1.05, colW, 4.45, C.teal, C.cardBg, C.border);
 
@@ -857,20 +825,17 @@ export async function exportReportToPptx(
       fill: { color: C.bgTint },
       line: { color: 'D6E7E9', width: 1 },
     });
-    slide.addText(
-      'Logique de montée en compétences : diagnostic initial des réflexes métier, ancrage vocal (DIVA), structuration de l’appel en 7 temps, gestion des situations tendues (FOS / 5 R) puis validation en mise en situation réelle.',
-      {
-        x: 0.78,
-        y: 5.92,
-        w: 11.77,
-        h: 0.72,
-        fontFace: FONT_SANS,
-        fontSize: 11.5,
-        color: C.textMed,
-        valign: 'middle',
-        margin: 0,
-      }
-    );
+    slide.addText(extras.roadmapSummary, {
+      x: 0.78,
+      y: 5.92,
+      w: 11.77,
+      h: 0.72,
+      fontFace: FONT_SANS,
+      fontSize: 11.5,
+      color: C.textMed,
+      valign: 'middle',
+      margin: 0,
+    });
   }
 
   // =========================================================================
@@ -1815,114 +1780,119 @@ export async function exportReportToPptx(
   // =========================================================================
   // SLIDE N+1 : 05. RECOMMANDATIONS MANAGÉRIALES & ACCOMPAGNEMENT
   // =========================================================================
-  if (config.includeActionPlan) {
-    const slide = pptx.addSlide();
-    addContentChrome(
-      pptx,
-      slide,
-      '05',
-      'Recommandations managériales & accompagnement',
-      'Consolidation terrain',
-      todayLabel
-    );
+  if (config.includeActionPlan && analysis.recommendations.length > 0) {
+    for (let pageStart = 0; pageStart < analysis.recommendations.length; pageStart += 4) {
+      const slide = pptx.addSlide();
+      addContentChrome(
+        pptx,
+        slide,
+        '05',
+        pageStart === 0
+          ? 'Recommandations managériales & accompagnement'
+          : 'Recommandations managériales (suite)',
+        'Consolidation terrain',
+        todayLabel
+      );
 
-    const recs = analysis.recommendations.slice(0, 4);
-    const cardW = 6.01;
-    const cardH = recs.length <= 2 ? 4.8 : 2.86;
-    recs.forEach((rec, idx) => {
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      const rx = 0.55 + col * (cardW + 0.21);
-      const ry = 0.96 + row * (cardH + 0.22);
-      const accent =
-        rec.priority === 'Priorité haute'
-          ? C.danger
-          : rec.priority === 'Planification J5'
-          ? C.sapphire
-          : rec.priority === 'Consolidation'
-          ? C.amber
-          : C.teal;
-      const labelColor =
-        rec.priority === 'Priorité haute'
-          ? C.danger
-          : rec.priority === 'Planification J5'
-          ? C.sapphire
-          : rec.priority === 'Consolidation'
-          ? C.amberText
-          : C.tealDark;
+      const recs = analysis.recommendations.slice(pageStart, pageStart + 4);
+      const cardW = 6.01;
+      const cardH = recs.length <= 2 ? 4.8 : 2.86;
+      recs.forEach((rec, idx) => {
+        const globalIdx = pageStart + idx;
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const rx = 0.55 + col * (cardW + 0.21);
+        const ry = 0.96 + row * (cardH + 0.22);
+        const accent =
+          rec.priority === 'Priorité haute'
+            ? C.danger
+            : rec.priority === 'Planification J5'
+            ? C.sapphire
+            : rec.priority === 'Consolidation'
+            ? C.amber
+            : C.teal;
+        const labelColor =
+          rec.priority === 'Priorité haute'
+            ? C.danger
+            : rec.priority === 'Planification J5'
+            ? C.sapphire
+            : rec.priority === 'Consolidation'
+            ? C.amberText
+            : C.tealDark;
 
-      addTopAccentedCard(pptx, slide, rx, ry, cardW, cardH, accent, C.cardBg, C.border);
+        addTopAccentedCard(pptx, slide, rx, ry, cardW, cardH, accent, C.cardBg, C.border);
 
-      slide.addText(rec.priority, {
-        x: rx + 0.2,
-        y: ry + 0.14,
-        w: 3.5,
-        h: 0.22,
-        fontFace: FONT_SANS,
-        fontSize: 10,
-        bold: true,
-        color: labelColor,
-        margin: 0,
-      });
-      slide.addText(`0${idx + 1}`, {
-        x: rx + cardW - 0.9,
-        y: ry + 0.14,
-        w: 0.7,
-        h: 0.22,
-        fontFace: FONT_MONO,
-        fontSize: 10,
-        bold: true,
-        color: C.textLight,
-        align: 'right',
-        margin: 0,
-      });
-      slide.addText(rec.title, {
-        x: rx + 0.2,
-        y: ry + 0.42,
-        w: cardW - 0.4,
-        h: 0.42,
-        fontFace: FONT_SANS,
-        fontSize: 13.5,
-        bold: true,
-        color: C.sapphire,
-        margin: 0,
-      });
-      slide.addText(rec.rationale, {
-        x: rx + 0.2,
-        y: ry + 0.88,
-        w: cardW - 0.4,
-        h: cardH - 1.72,
-        fontFace: FONT_SANS,
-        fontSize: 10.5,
-        color: '52636A',
-        valign: 'top',
-        margin: 0,
-      });
-
-      slide.addShape(pptx.ShapeType.line, {
-        x: rx + 0.2,
-        y: ry + cardH - 0.82,
-        w: cardW - 0.4,
-        h: 0,
-        line: { color: C.borderSoft, width: 0.75 },
-      });
-      slide.addText(
-        [
-          { text: 'Action : ', options: { bold: true, color: C.sapphire } },
-          { text: rec.action, options: { color: C.textDark } },
-        ],
-        {
+        slide.addText(rec.priority, {
           x: rx + 0.2,
-          y: ry + cardH - 0.74,
-          w: cardW - 0.4,
-          h: 0.64,
+          y: ry + 0.14,
+          w: 3.5,
+          h: 0.22,
           fontFace: FONT_SANS,
           fontSize: 10,
+          bold: true,
+          color: labelColor,
+          margin: 0,
+        });
+        slide.addText(String(globalIdx + 1).padStart(2, '0'), {
+          x: rx + cardW - 0.9,
+          y: ry + 0.14,
+          w: 0.7,
+          h: 0.22,
+          fontFace: FONT_MONO,
+          fontSize: 10,
+          bold: true,
+          color: C.textLight,
+          align: 'right',
+          margin: 0,
+        });
+        slide.addText(rec.title, {
+          x: rx + 0.2,
+          y: ry + 0.42,
+          w: cardW - 0.4,
+          h: 0.42,
+          fontFace: FONT_SANS,
+          fontSize: 13.5,
+          bold: true,
+          color: C.sapphire,
+          margin: 0,
+        });
+        slide.addText(rec.rationale, {
+          x: rx + 0.2,
+          y: ry + 0.88,
+          w: cardW - 0.4,
+          h: cardH - 1.72,
+          fontFace: FONT_SANS,
+          fontSize: 10.5,
+          color: '52636A',
           valign: 'top',
           margin: 0,
-        }
-      );
-    });
+        });
+
+        slide.addShape(pptx.ShapeType.line, {
+          x: rx + 0.2,
+          y: ry + cardH - 0.82,
+          w: cardW - 0.4,
+          h: 0,
+          line: { color: C.borderSoft, width: 0.75 },
+        });
+        slide.addText(
+          [
+            { text: 'Action : ', options: { bold: true, color: C.sapphire } },
+            { text: rec.action, options: { color: C.textDark } },
+          ],
+          {
+            x: rx + 0.2,
+            y: ry + cardH - 0.74,
+            w: cardW - 0.4,
+            h: 0.64,
+            fontFace: FONT_SANS,
+            fontSize: 10,
+            valign: 'top',
+            margin: 0,
+          }
+        );
+      });
+    }
   }
 
   // =========================================================================
@@ -1939,7 +1909,7 @@ export async function exportReportToPptx(
       todayLabel
     );
 
-    slide.addText(NEXT_STEPS_HEADLINE, {
+    slide.addText(extras.nextStepsHeadline, {
       x: 0.55,
       y: 0.78,
       w: 12.23,
@@ -1951,7 +1921,7 @@ export async function exportReportToPptx(
     });
 
     // 2 Milestones
-    NEXT_STEPS_MILESTONES.slice(0, 2).forEach((step, idx) => {
+    extras.nextStepsMilestones.slice(0, 2).forEach((step, idx) => {
       const mx = 0.55 + idx * 6.22;
       const mw = 6.01;
       addTopAccentedCard(
@@ -2037,7 +2007,7 @@ export async function exportReportToPptx(
 
     // January 3-day schedule container
     addTopAccentedCard(pptx, slide, 0.55, 3.46, 12.23, 3.44, C.sapphire, C.white, 'D8E7E9');
-    slide.addText(JANUARY_PLANNING_META.title, {
+    slide.addText(extras.januaryPlanningMeta.title, {
       x: 0.76,
       y: 3.58,
       w: 7.4,
@@ -2048,7 +2018,7 @@ export async function exportReportToPptx(
       color: C.sapphire,
       margin: 0,
     });
-    slide.addText(JANUARY_PLANNING_META.subtitle, {
+    slide.addText(extras.januaryPlanningMeta.subtitle, {
       x: 8.2,
       y: 3.6,
       w: 4.38,
@@ -2062,7 +2032,7 @@ export async function exportReportToPptx(
     });
 
     const dayW = 3.82;
-    JANUARY_PLANNING_DAYS.slice(0, 3).forEach((d, idx) => {
+    extras.januaryPlanningDays.slice(0, 3).forEach((d, idx) => {
       const dx = 0.76 + idx * (dayW + 0.17);
       const dy = 3.96;
       const dh = 2.78;

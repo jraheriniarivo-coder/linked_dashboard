@@ -2,30 +2,33 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Download,
   FileText,
+  Pencil,
+  Plus,
   Presentation,
   Printer,
+  RotateCcw,
   Search,
   SlidersHorizontal,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import {
-  JANUARY_PLANNING_DAYS,
-  JANUARY_PLANNING_META,
-  NEXT_STEPS_HEADLINE,
-  NEXT_STEPS_MILESTONES,
-} from '../data/nextStepsPlan';
-import {
   CohortAnalysis,
+  CohortRecommendation,
+  LearnerTextOverride,
   ReportConfig,
+  ReportTextOverrides,
   VerdictCategory,
 } from '../types/dashboard';
 import { getConnecteoLogoDataUri } from '../utils/connecteoLogo';
+import { countReportOverrides, resolveReportContent } from '../utils/reportOverrides';
 import { ReportClosingSlide, ReportCoverSlide } from './ReportCovers';
 import { CalibrationQuadrantChart } from './charts/CalibrationQuadrantChart';
 import { ModuleComparisonChart } from './charts/ModuleComparisonChart';
@@ -42,32 +45,11 @@ interface Props {
   onLoadDemo: () => void;
 }
 
-const ROADMAP_DAYS = [
-  {
-    day: 'Jour 1',
-    title: 'Relation Client',
-    summary: 'Fondamentaux expérience client, posture de service et fidélisation.',
-  },
-  {
-    day: 'Jour 2',
-    title: 'Communication',
-    summary: 'Posture vocale, référentiel DIVA, écoute active et reformulation.',
-  },
-  {
-    day: 'Jour 3',
-    title: 'Recouvrement',
-    summary: 'Profils débiteurs, structure en 7 temps et négociation ferme.',
-  },
-  {
-    day: 'Jour 4',
-    title: 'Situations Complexes',
-    summary: 'Méthode FOS, désamorçage émotionnel et protocole des 5 R.',
-  },
-  {
-    day: 'Jour 5',
-    title: 'Évaluation finale',
-    summary: 'Mises en situation évaluées, synthèse et feuille de route.',
-  },
+const PRIORITY_OPTIONS: CohortRecommendation['priority'][] = [
+  'Planification J5',
+  'Priorité haute',
+  'Consolidation',
+  'Accompagnement',
 ];
 
 function getInitials(name?: string): string {
@@ -80,8 +62,82 @@ function getInitials(name?: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+interface InlineEditFieldProps {
+  label: string;
+  value: string;
+  isModified: boolean;
+  multiline?: boolean;
+  rows?: number;
+  placeholder?: string;
+  onChange: (value: string) => void;
+  onReset?: () => void;
+  resetLabel?: string;
+  className?: string;
+}
+
+const InlineEditField: React.FC<InlineEditFieldProps> = ({
+  label,
+  value,
+  isModified,
+  multiline = false,
+  rows = 3,
+  placeholder,
+  onChange,
+  onReset,
+  resetLabel = 'Rétablir auto',
+  className = '',
+}) => (
+  <div
+    className={`no-print rounded-xl border border-dashed ${
+      isModified
+        ? 'border-[#ffa900] bg-[#fffdf7]'
+        : 'border-[#00afa9]/60 bg-[#f6fbfb]'
+    } p-3 transition-colors ${className}`}
+  >
+    <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+      <span className="text-[11px] font-bold text-[#096475]">{label}</span>
+      <div className="flex items-center gap-2.5">
+        <span
+          className={`text-[10px] font-bold ${
+            isModified ? 'text-[#b45309]' : 'text-[#008c87]'
+          }`}
+        >
+          {isModified ? 'Modifié manuellement' : 'Insertion automatique'}
+        </span>
+        {isModified && onReset && (
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#096475] hover:text-[#c62828] cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            {resetLabel}
+          </button>
+        )}
+      </div>
+    </div>
+    {multiline ? (
+      <textarea
+        value={value}
+        rows={rows}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-[#d0e1e4] bg-white px-3 py-2 text-sm text-[#1d2b30] leading-relaxed focus:outline-none focus:border-[#00afa9]"
+      />
+    ) : (
+      <input
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-[#d0e1e4] bg-white px-3 py-2 text-sm font-semibold text-[#1d2b30] focus:outline-none focus:border-[#00afa9]"
+      />
+    )}
+  </div>
+);
+
 export const ReportView: React.FC<Props> = ({
-  analysis,
+  analysis: rawAnalysis,
   groupLabel,
   config,
   onUpdateConfig,
@@ -90,11 +146,62 @@ export const ReportView: React.FC<Props> = ({
   onLoadDemo,
 }) => {
   const [showCustomizer, setShowCustomizer] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [verdictFilter, setVerdictFilter] = useState<VerdictCategory | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEmail, setSelectedEmail] = useState<string | null>(null);
   const [isExportingPptx, setIsExportingPptx] = useState(false);
   const learnerRefs = useRef<Record<string, HTMLElement | null>>({});
+
+  const { analysis, extras } = useMemo(
+    () => resolveReportContent(rawAnalysis, config),
+    [rawAnalysis, config]
+  );
+
+  const overrides = config.textOverrides || {};
+  const overridesCount = useMemo(
+    () => countReportOverrides(config.textOverrides),
+    [config.textOverrides]
+  );
+
+  const updateOverrides = (
+    updater: (prev: ReportTextOverrides) => ReportTextOverrides
+  ) => {
+    const next = updater({ ...(config.textOverrides || {}) });
+    onUpdateConfig({ textOverrides: next });
+  };
+
+  const resetAllOverrides = () => {
+    onUpdateConfig({ textOverrides: undefined });
+    setConfirmResetAll(false);
+  };
+
+  const setLearnerOverrideField = (
+    emailKey: string,
+    field: keyof LearnerTextOverride,
+    value: string
+  ) => {
+    updateOverrides((prev) => {
+      const nextMap = { ...(prev.learnerOverrides || {}) };
+      nextMap[emailKey] = {
+        ...(nextMap[emailKey] || {}),
+        [field]: value,
+      };
+      return { ...prev, learnerOverrides: nextMap };
+    });
+  };
+
+  const clearLearnerOverride = (emailKey: string) => {
+    updateOverrides((prev) => {
+      const nextMap = { ...(prev.learnerOverrides || {}) };
+      delete nextMap[emailKey];
+      return {
+        ...prev,
+        learnerOverrides: Object.keys(nextMap).length ? nextMap : undefined,
+      };
+    });
+  };
 
   const handlePptxClick = async () => {
     if (isExportingPptx) return;
@@ -221,6 +328,65 @@ export const ReportView: React.FC<Props> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
+              onClick={() => {
+                setEditMode((v) => !v);
+                setConfirmResetAll(false);
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                editMode
+                  ? 'border-[#096475] bg-[#096475] text-white'
+                  : 'border-[#d6e1e3] bg-[#fafcfd] text-[#096475] hover:bg-[#f0f6f7]'
+              }`}
+            >
+              {editMode ? <Check className="w-4 h-4" /> : <Pencil className="w-4 h-4" />}
+              {editMode ? 'Terminer l’édition' : 'Modifier les textes'}
+              {overridesCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${
+                    editMode
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[#fff4d6] text-[#9a5400]'
+                  }`}
+                >
+                  {overridesCount}
+                </span>
+              )}
+            </button>
+
+            {overridesCount > 0 && !confirmResetAll && (
+              <button
+                type="button"
+                onClick={() => setConfirmResetAll(true)}
+                title="Revenir aux textes générés automatiquement pour tout le rapport"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#f5dfa9] bg-[#fffaf0] text-[#9a5400] text-xs font-bold hover:bg-[#fff3d6] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Tout rétablir auto
+              </button>
+            )}
+
+            {overridesCount > 0 && confirmResetAll && (
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#f5c6c6] bg-[#fff5f5] text-xs">
+                <span className="font-bold text-[#b91c1c]">Tout réinitialiser ?</span>
+                <button
+                  type="button"
+                  onClick={resetAllOverrides}
+                  className="px-2 py-0.5 rounded bg-[#c62828] text-white font-bold cursor-pointer"
+                >
+                  Oui
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAll(false)}
+                  className="px-2 py-0.5 rounded bg-white border border-[#d6e1e3] text-[#47585e] font-semibold cursor-pointer"
+                >
+                  Non
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
               onClick={() => setShowCustomizer((v) => !v)}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-[#d6e1e3] bg-[#fafcfd] text-[#096475] text-sm font-bold hover:bg-[#f0f6f7] transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -262,6 +428,21 @@ export const ReportView: React.FC<Props> = ({
             </button>
           </div>
         </div>
+
+        {editMode && (
+          <div className="mt-4 rounded-xl border border-[#bde6e4] bg-[#f2fbfb] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#096475]">
+            <div>
+              <strong>Mode édition actif :</strong> modifiez ou complétez librement n’importe quel texte directement dans les sections ci-dessous. Chaque champ non modifié garde la rédaction automatique, et vos ajouts sont conservés automatiquement pour l’aperçu, le PDF, le HTML et le PPT.
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditMode(false)}
+              className="px-3 py-1.5 rounded-lg bg-[#096475] text-white font-bold cursor-pointer shrink-0"
+            >
+              Aperçu final
+            </button>
+          </div>
+        )}
 
         {/* Collapsible Customization Drawer */}
         {showCustomizer && (
@@ -622,7 +803,26 @@ export const ReportView: React.FC<Props> = ({
                 </span>
               </div>
 
-              <p className="text-lg sm:text-xl font-bold text-[#1d2b30] leading-snug mb-5 print:mb-3.5 max-w-3xl print-max-w-none [text-wrap:balance]">
+              {editMode && (
+                <InlineEditField
+                  label="Titre d’accroche de la synthèse"
+                  value={analysis.executiveHeadline}
+                  isModified={overrides.executiveHeadline !== undefined}
+                  onChange={(val) =>
+                    updateOverrides((prev) => ({ ...prev, executiveHeadline: val }))
+                  }
+                  onReset={() =>
+                    updateOverrides((prev) => ({ ...prev, executiveHeadline: undefined }))
+                  }
+                  className="mb-4"
+                />
+              )}
+
+              <p
+                className={`${
+                  editMode ? 'hidden print:block' : ''
+                } text-lg sm:text-xl font-bold text-[#1d2b30] leading-snug mb-5 print:mb-3.5 max-w-3xl print-max-w-none [text-wrap:balance]`}
+              >
                 {analysis.executiveHeadline}
               </p>
 
@@ -696,8 +896,64 @@ export const ReportView: React.FC<Props> = ({
                 </div>
               </div>
 
-              {/* Automated Editorial Narrative */}
-              <div className="space-y-2.5 print:space-y-1.5 max-w-3xl print-max-w-none text-[15px] text-[#334155] leading-relaxed">
+              {/* Automated / Custom Editorial Narrative */}
+              {editMode && (
+                <div className="space-y-3 mb-4 max-w-3xl">
+                  <InlineEditField
+                    label="Note contextuelle du formateur (optionnelle, affichée en premier paragraphe)"
+                    value={config.customIntro}
+                    isModified={Boolean(config.customIntro.trim())}
+                    multiline
+                    rows={2}
+                    placeholder="Ajoutez ici une remarque de contexte ou laissez vide…"
+                    onChange={(val) => onUpdateConfig({ customIntro: val })}
+                    onReset={() => onUpdateConfig({ customIntro: '' })}
+                    resetLabel="Effacer la note"
+                  />
+                  <InlineEditField
+                    label="Narration exécutive (séparez les paragraphes par une ligne vide)"
+                    value={
+                      overrides.executiveNarrativeText !== undefined
+                        ? overrides.executiveNarrativeText
+                        : rawAnalysis.executiveNarrative.join('\n\n')
+                    }
+                    isModified={overrides.executiveNarrativeText !== undefined}
+                    multiline
+                    rows={5}
+                    onChange={(val) =>
+                      updateOverrides((prev) => ({
+                        ...prev,
+                        executiveNarrativeText: val,
+                      }))
+                    }
+                    onReset={() =>
+                      updateOverrides((prev) => ({
+                        ...prev,
+                        executiveNarrativeText: undefined,
+                      }))
+                    }
+                  />
+                  <InlineEditField
+                    label="Citation éditoriale mise en avant"
+                    value={analysis.pullQuote}
+                    isModified={overrides.pullQuote !== undefined}
+                    multiline
+                    rows={2}
+                    onChange={(val) =>
+                      updateOverrides((prev) => ({ ...prev, pullQuote: val }))
+                    }
+                    onReset={() =>
+                      updateOverrides((prev) => ({ ...prev, pullQuote: undefined }))
+                    }
+                  />
+                </div>
+              )}
+
+              <div
+                className={`${
+                  editMode ? 'hidden print:block' : ''
+                } space-y-2.5 print:space-y-1.5 max-w-3xl print-max-w-none text-[15px] text-[#334155] leading-relaxed`}
+              >
                 {config.customIntro.trim() && (
                   <p className="text-[#1d2b30] font-medium">{config.customIntro.trim()}</p>
                 )}
@@ -707,7 +963,11 @@ export const ReportView: React.FC<Props> = ({
               </div>
 
               {/* Editorial Serif Pull Quote */}
-              <blockquote className="my-6 print-compact-quote rounded-xl bg-[#f4fafa] border border-[#d6e9eb] px-6 py-4 font-serif italic text-lg sm:text-xl text-[#096475] leading-relaxed max-w-3xl print-max-w-none">
+              <blockquote
+                className={`${
+                  editMode ? 'hidden print:block' : ''
+                } my-6 print-compact-quote rounded-xl bg-[#f4fafa] border border-[#d6e9eb] px-6 py-4 font-serif italic text-lg sm:text-xl text-[#096475] leading-relaxed max-w-3xl print-max-w-none`}
+              >
                 {analysis.pullQuote}
               </blockquote>
             </section>
@@ -725,15 +985,35 @@ export const ReportView: React.FC<Props> = ({
                     Architecture pédagogique — Parcours 5 jours
                   </h2>
                 </div>
-                <span className="hidden sm:inline-block text-xs font-semibold text-[#008c87] shrink-0">
-                  Chaque expérience est unique
-                </span>
+                <div className="flex items-center gap-3">
+                  {editMode &&
+                    (overrides.roadmapDays !== undefined ||
+                      overrides.roadmapSummary !== undefined) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateOverrides((prev) => ({
+                            ...prev,
+                            roadmapDays: undefined,
+                            roadmapSummary: undefined,
+                          }))
+                        }
+                        className="no-print inline-flex items-center gap-1 text-xs font-bold text-[#096475] hover:text-[#c62828] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Rétablir parcours auto
+                      </button>
+                    )}
+                  <span className="hidden sm:inline-block text-xs font-semibold text-[#008c87] shrink-0">
+                    Chaque expérience est unique
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 print-grid-5 gap-3">
-                {ROADMAP_DAYS.map((step, i) => (
+                {extras.roadmapDays.map((step, i) => (
                   <div
-                    key={step.day}
+                    key={step.day + i}
                     className="rounded-xl border border-[#dce9eb] border-t-2 border-t-[#00afa9] bg-[#fafcfd] overflow-hidden flex flex-col"
                   >
                     <div className="bg-[#eef7f8] px-3.5 py-2 flex items-center justify-between border-b border-[#e1eff1]">
@@ -745,14 +1025,70 @@ export const ReportView: React.FC<Props> = ({
                       </span>
                     </div>
                     <div className="p-3.5">
-                      <h3 className="text-sm font-black text-[#096475] mb-1">
-                        {step.title}
-                      </h3>
-                      <p className="text-xs text-[#52636a] leading-relaxed">{step.summary}</p>
+                      {editMode ? (
+                        <div className="no-print space-y-2">
+                          <input
+                            type="text"
+                            value={step.title}
+                            onChange={(e) => {
+                              const nextDays = extras.roadmapDays.map((d, dIdx) =>
+                                dIdx === i ? { ...d, title: e.target.value } : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                roadmapDays: nextDays,
+                              }));
+                            }}
+                            className="w-full rounded border border-[#d0e1e4] bg-white px-2 py-1 text-sm font-black text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                          />
+                          <textarea
+                            value={step.summary}
+                            rows={3}
+                            onChange={(e) => {
+                              const nextDays = extras.roadmapDays.map((d, dIdx) =>
+                                dIdx === i ? { ...d, summary: e.target.value } : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                roadmapDays: nextDays,
+                              }));
+                            }}
+                            className="w-full rounded border border-[#d0e1e4] bg-white px-2 py-1.5 text-xs text-[#52636a] leading-relaxed focus:outline-none focus:border-[#00afa9]"
+                          />
+                        </div>
+                      ) : null}
+                      <div className={editMode ? 'hidden print:block' : ''}>
+                        <h3 className="text-sm font-black text-[#096475] mb-1">
+                          {step.title}
+                        </h3>
+                        <p className="text-xs text-[#52636a] leading-relaxed">
+                          {step.summary}
+                        </p>
+                      </div>
                     </div>
                   </div>
                 ))}
               </div>
+
+              {editMode && (
+                <InlineEditField
+                  label="Note de synthèse du parcours (affichée sur la diapositive PPT)"
+                  value={extras.roadmapSummary}
+                  isModified={overrides.roadmapSummary !== undefined}
+                  multiline
+                  rows={2}
+                  onChange={(val) =>
+                    updateOverrides((prev) => ({ ...prev, roadmapSummary: val }))
+                  }
+                  onReset={() =>
+                    updateOverrides((prev) => ({
+                      ...prev,
+                      roadmapSummary: undefined,
+                    }))
+                  }
+                  className="mt-3"
+                />
+              )}
             </section>
           )}
 
@@ -795,8 +1131,53 @@ export const ReportView: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Automated Module & Transfer Prose */}
-                <div className="rounded-2xl border border-[#d6e7e9] bg-[#f4fafa] p-5 print:p-4 mb-6 print:mb-0 grid grid-cols-1 md:grid-cols-2 print-grid-2 gap-5 text-sm text-[#334155] leading-relaxed">
+                {/* Automated / Custom Module & Transfer Prose */}
+                {editMode && (
+                  <div className="no-print rounded-2xl border border-[#d6e7e9] bg-[#f4fafa] p-5 mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <InlineEditField
+                      label="Analyse des piliers J1–J4"
+                      value={analysis.moduleNarrative}
+                      isModified={overrides.moduleNarrative !== undefined}
+                      multiline
+                      rows={3}
+                      onChange={(val) =>
+                        updateOverrides((prev) => ({ ...prev, moduleNarrative: val }))
+                      }
+                      onReset={() =>
+                        updateOverrides((prev) => ({
+                          ...prev,
+                          moduleNarrative: undefined,
+                        }))
+                      }
+                    />
+                    <InlineEditField
+                      label="Transfert pratique & posture terrain"
+                      value={analysis.transferNarrative}
+                      isModified={overrides.transferNarrative !== undefined}
+                      multiline
+                      rows={3}
+                      placeholder="Ajoutez vos constats sur la mise en pratique…"
+                      onChange={(val) =>
+                        updateOverrides((prev) => ({
+                          ...prev,
+                          transferNarrative: val,
+                        }))
+                      }
+                      onReset={() =>
+                        updateOverrides((prev) => ({
+                          ...prev,
+                          transferNarrative: undefined,
+                        }))
+                      }
+                    />
+                  </div>
+                )}
+
+                <div
+                  className={`${
+                    editMode ? 'hidden print:grid' : 'grid'
+                  } rounded-2xl border border-[#d6e7e9] bg-[#f4fafa] p-5 print:p-4 mb-6 print:mb-0 grid-cols-1 md:grid-cols-2 print-grid-2 gap-5 text-sm text-[#334155] leading-relaxed`}
+                >
                   <div>
                     <h4 className="text-sm font-black text-[#096475] mb-1">
                       Analyse des piliers J1–J4
@@ -1063,8 +1444,101 @@ export const ReportView: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {/* Automated Narrative Analysis */}
-                    <div className="space-y-2.5 text-sm text-[#334155] leading-relaxed">
+                    {/* Automated / Custom Narrative Analysis */}
+                    {editMode && (() => {
+                      const lOv = overrides.learnerOverrides?.[item.emailKey];
+                      const hasLearnerOv = Boolean(
+                        lOv &&
+                          (lOv.automatedSummary !== undefined ||
+                            lOv.operationalAdvice !== undefined)
+                      );
+                      return (
+                        <div className="no-print space-y-2.5">
+                          {hasLearnerOv && (
+                            <div className="flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => clearLearnerOverride(item.emailKey)}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#096475] hover:text-[#c62828] cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Rétablir les textes auto de {item.learner.name || 'cet apprenant'}
+                              </button>
+                            </div>
+                          )}
+                          <InlineEditField
+                            label="Synthèse narrative individuelle"
+                            value={item.automatedSummary}
+                            isModified={lOv?.automatedSummary !== undefined}
+                            multiline
+                            rows={2}
+                            onChange={(val) =>
+                              setLearnerOverrideField(
+                                item.emailKey,
+                                'automatedSummary',
+                                val
+                              )
+                            }
+                            onReset={() => {
+                              updateOverrides((prev) => {
+                                const nextMap = { ...(prev.learnerOverrides || {}) };
+                                const cur = { ...(nextMap[item.emailKey] || {}) };
+                                delete cur.automatedSummary;
+                                if (cur.operationalAdvice === undefined) {
+                                  delete nextMap[item.emailKey];
+                                } else {
+                                  nextMap[item.emailKey] = cur;
+                                }
+                                return {
+                                  ...prev,
+                                  learnerOverrides: Object.keys(nextMap).length
+                                    ? nextMap
+                                    : undefined,
+                                };
+                              });
+                            }}
+                          />
+                          <InlineEditField
+                            label="Observation / conseil opérationnel"
+                            value={item.operationalAdvice}
+                            isModified={lOv?.operationalAdvice !== undefined}
+                            multiline
+                            rows={2}
+                            onChange={(val) =>
+                              setLearnerOverrideField(
+                                item.emailKey,
+                                'operationalAdvice',
+                                val
+                              )
+                            }
+                            onReset={() => {
+                              updateOverrides((prev) => {
+                                const nextMap = { ...(prev.learnerOverrides || {}) };
+                                const cur = { ...(nextMap[item.emailKey] || {}) };
+                                delete cur.operationalAdvice;
+                                if (cur.automatedSummary === undefined) {
+                                  delete nextMap[item.emailKey];
+                                } else {
+                                  nextMap[item.emailKey] = cur;
+                                }
+                                return {
+                                  ...prev,
+                                  learnerOverrides: Object.keys(nextMap).length
+                                    ? nextMap
+                                    : undefined,
+                                };
+                              });
+                            }}
+                          />
+                        </div>
+                      );
+                    })()}
+
+                    <div
+                      className={`${
+                        editMode ? 'hidden print:block' : ''
+                      } space-y-2.5 text-sm text-[#334155] leading-relaxed`}
+                    >
                       <p>{item.automatedSummary}</p>
                       <p className="text-xs font-semibold text-[#096475] bg-[#f3f9f9] rounded-lg px-3.5 py-2.5 border border-[#dcecec]">
                         Observation :{' '}
@@ -1169,7 +1643,7 @@ export const ReportView: React.FC<Props> = ({
                 : ''
             }`}
           >
-            <div className="flex items-center justify-between gap-4 mb-5 print:mb-4 pb-2.5 border-b border-[#dbe7e9] print-break-after-avoid">
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-5 print:mb-4 pb-2.5 border-b border-[#dbe7e9] print-break-after-avoid">
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#096475] text-white text-xs font-mono font-bold shrink-0">
                   05
@@ -1178,9 +1652,51 @@ export const ReportView: React.FC<Props> = ({
                   Recommandations managériales & accompagnement
                 </h2>
               </div>
-              <span className="hidden sm:inline-block text-xs font-semibold text-[#008c87] shrink-0">
-                Consolidation terrain
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                {editMode && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateOverrides((prev) => ({
+                          ...prev,
+                          recommendations: [
+                            ...analysis.recommendations,
+                            {
+                              priority: 'Accompagnement',
+                              title: 'Nouvelle recommandation',
+                              rationale: 'Constat terrain à préciser…',
+                              action: 'Action managériale à mener…',
+                            },
+                          ],
+                        }))
+                      }
+                      className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00afa9] text-white text-xs font-bold hover:bg-[#009690] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Ajouter une carte
+                    </button>
+                    {overrides.recommendations !== undefined && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateOverrides((prev) => ({
+                            ...prev,
+                            recommendations: undefined,
+                          }))
+                        }
+                        className="no-print inline-flex items-center gap-1 text-xs font-bold text-[#096475] hover:text-[#c62828] cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Rétablir auto
+                      </button>
+                    )}
+                  </>
+                )}
+                <span className="hidden sm:inline-block text-xs font-semibold text-[#008c87] shrink-0">
+                  Consolidation terrain
+                </span>
+              </div>
             </div>
 
             <div
@@ -1205,34 +1721,151 @@ export const ReportView: React.FC<Props> = ({
                     key={idx}
                     className={`rounded-xl border border-[#dce9eb] border-t-2 ${topAccent} bg-[#fafcfd] p-5 print-compact-card flex flex-col justify-between print-break-inside-avoid`}
                   >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <span
-                          className={`text-xs font-bold ${
-                            rec.priority === 'Priorité haute'
-                              ? 'text-[#c62828]'
-                              : rec.priority === 'Planification J5'
-                              ? 'text-[#096475]'
-                              : rec.priority === 'Consolidation'
-                              ? 'text-[#b45309]'
-                              : 'text-[#008c87]'
-                          }`}
-                        >
-                          {rec.priority}
-                        </span>
-                        <span className="text-[11px] font-mono font-bold text-[#6d7d83]">
-                          0{idx + 1}
-                        </span>
+                    {editMode ? (
+                      <div className="no-print space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <select
+                            value={rec.priority}
+                            onChange={(e) => {
+                              const nextRecs = analysis.recommendations.map((r, rIdx) =>
+                                rIdx === idx
+                                  ? {
+                                      ...r,
+                                      priority: e.target
+                                        .value as CohortRecommendation['priority'],
+                                    }
+                                  : r
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                recommendations: nextRecs,
+                              }));
+                            }}
+                            className="rounded-lg border border-[#d0e1e4] bg-white px-2.5 py-1 text-xs font-bold text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                          >
+                            {PRIORITY_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-mono font-bold text-[#6d7d83]">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            {analysis.recommendations.length > 1 && (
+                              <button
+                                type="button"
+                                title="Supprimer cette recommandation"
+                                onClick={() => {
+                                  const nextRecs = analysis.recommendations.filter(
+                                    (_, rIdx) => rIdx !== idx
+                                  );
+                                  updateOverrides((prev) => ({
+                                    ...prev,
+                                    recommendations: nextRecs,
+                                  }));
+                                }}
+                                className="p-1 rounded text-[#c62828] hover:bg-[#fff0f0] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={rec.title}
+                          onChange={(e) => {
+                            const nextRecs = analysis.recommendations.map((r, rIdx) =>
+                              rIdx === idx ? { ...r, title: e.target.value } : r
+                            );
+                            updateOverrides((prev) => ({
+                              ...prev,
+                              recommendations: nextRecs,
+                            }));
+                          }}
+                          placeholder="Titre de la recommandation"
+                          className="w-full rounded-lg border border-[#d0e1e4] bg-white px-3 py-1.5 text-sm font-black text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                        />
+
+                        <textarea
+                          value={rec.rationale}
+                          rows={2}
+                          onChange={(e) => {
+                            const nextRecs = analysis.recommendations.map((r, rIdx) =>
+                              rIdx === idx ? { ...r, rationale: e.target.value } : r
+                            );
+                            updateOverrides((prev) => ({
+                              ...prev,
+                              recommendations: nextRecs,
+                            }));
+                          }}
+                          placeholder="Constat / justification"
+                          className="w-full rounded-lg border border-[#d0e1e4] bg-white px-3 py-1.5 text-xs text-[#52636a] leading-relaxed focus:outline-none focus:border-[#00afa9]"
+                        />
+
+                        <div className="pt-2 border-t border-[#e5ecee]">
+                          <label className="block text-[11px] font-bold text-[#096475] mb-1">
+                            Action :
+                          </label>
+                          <textarea
+                            value={rec.action}
+                            rows={2}
+                            onChange={(e) => {
+                              const nextRecs = analysis.recommendations.map((r, rIdx) =>
+                                rIdx === idx ? { ...r, action: e.target.value } : r
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                recommendations: nextRecs,
+                              }));
+                            }}
+                            placeholder="Action recommandée"
+                            className="w-full rounded-lg border border-[#d0e1e4] bg-white px-3 py-1.5 text-xs text-[#1d2b30] leading-relaxed focus:outline-none focus:border-[#00afa9]"
+                          />
+                        </div>
                       </div>
-                      <h3 className="text-base font-black text-[#096475] mb-1.5">
-                        {rec.title}
-                      </h3>
-                      <p className="text-xs text-[#52636a] leading-relaxed mb-3">
-                        {rec.rationale}
-                      </p>
-                    </div>
-                    <div className="pt-3 border-t border-[#e5ecee] text-xs text-[#1d2b30] leading-relaxed">
-                      <strong className="text-[#096475]">Action :</strong> {rec.action}
+                    ) : null}
+
+                    <div
+                      className={
+                        editMode
+                          ? 'hidden print:flex print:flex-1 print:flex-col print:justify-between'
+                          : 'flex-1 flex flex-col justify-between'
+                      }
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span
+                            className={`text-xs font-bold ${
+                              rec.priority === 'Priorité haute'
+                                ? 'text-[#c62828]'
+                                : rec.priority === 'Planification J5'
+                                ? 'text-[#096475]'
+                                : rec.priority === 'Consolidation'
+                                ? 'text-[#b45309]'
+                                : 'text-[#008c87]'
+                            }`}
+                          >
+                            {rec.priority}
+                          </span>
+                          <span className="text-[11px] font-mono font-bold text-[#6d7d83]">
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-black text-[#096475] mb-1.5">
+                          {rec.title}
+                        </h3>
+                        <p className="text-xs text-[#52636a] leading-relaxed mb-3">
+                          {rec.rationale}
+                        </p>
+                      </div>
+                      <div className="pt-3 border-t border-[#e5ecee] text-xs text-[#1d2b30] leading-relaxed">
+                        <strong className="text-[#096475]">Action :</strong> {rec.action}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1263,43 +1896,183 @@ export const ReportView: React.FC<Props> = ({
                   Next Steps — Déploiement terrain & verrouillage des acquis
                 </h2>
               </div>
-              <span className="hidden sm:inline-block text-xs font-semibold text-[#008c87] shrink-0">
-                Décembre → Janvier
-              </span>
+              <div className="flex items-center gap-3">
+                {editMode &&
+                  (overrides.nextStepsHeadline !== undefined ||
+                    overrides.nextStepsMilestones !== undefined ||
+                    overrides.januaryPlanningMeta !== undefined ||
+                    overrides.januaryPlanningDays !== undefined) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateOverrides((prev) => ({
+                          ...prev,
+                          nextStepsHeadline: undefined,
+                          nextStepsMilestones: undefined,
+                          januaryPlanningMeta: undefined,
+                          januaryPlanningDays: undefined,
+                        }))
+                      }
+                      className="no-print inline-flex items-center gap-1 text-xs font-bold text-[#096475] hover:text-[#c62828] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Rétablir Next Steps auto
+                    </button>
+                  )}
+                <span className="hidden sm:inline-block text-xs font-semibold text-[#008c87] shrink-0">
+                  Décembre → Janvier
+                </span>
+              </div>
             </div>
 
-            <p className="text-sm text-[#334155] leading-relaxed mb-5 print:mb-3 max-w-3xl print-max-w-none">
-              {NEXT_STEPS_HEADLINE}
+            {editMode && (
+              <InlineEditField
+                label="Introduction des Next Steps"
+                value={extras.nextStepsHeadline}
+                isModified={overrides.nextStepsHeadline !== undefined}
+                multiline
+                rows={2}
+                onChange={(val) =>
+                  updateOverrides((prev) => ({ ...prev, nextStepsHeadline: val }))
+                }
+                onReset={() =>
+                  updateOverrides((prev) => ({
+                    ...prev,
+                    nextStepsHeadline: undefined,
+                  }))
+                }
+                className="mb-4 max-w-3xl"
+              />
+            )}
+
+            <p
+              className={`${
+                editMode ? 'hidden print:block' : ''
+              } text-sm text-[#334155] leading-relaxed mb-5 print:mb-3 max-w-3xl print-max-w-none`}
+            >
+              {extras.nextStepsHeadline}
             </p>
 
             {/* 2 Milestones: December Agency Visit + January Lock-In */}
             <div className="grid grid-cols-1 md:grid-cols-2 print-grid-2 gap-4 print:gap-3 mb-5 print:mb-3.5">
-              {NEXT_STEPS_MILESTONES.map((step, idx) => (
+              {extras.nextStepsMilestones.map((step, idx) => (
                 <div
                   key={idx}
                   className={`rounded-xl border border-[#d6e6e8] border-t-2 ${
                     idx === 0 ? 'border-t-[#00afa9]' : 'border-t-[#096475]'
                   } bg-[#f5fbfb] p-5 print:p-3.5 flex flex-col justify-between`}
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-mono font-bold text-[#008c87]">
-                        {step.badge}
-                      </span>
-                      <span className="text-xs font-bold text-[#096475]">
-                        {step.period}
-                      </span>
+                  {editMode ? (
+                    <div className="no-print space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={step.badge}
+                          onChange={(e) => {
+                            const next = extras.nextStepsMilestones.map((m, mIdx) =>
+                              mIdx === idx ? { ...m, badge: e.target.value } : m
+                            );
+                            updateOverrides((prev) => ({
+                              ...prev,
+                              nextStepsMilestones: next,
+                            }));
+                          }}
+                          className="rounded border border-[#d0e1e4] bg-white px-2.5 py-1 text-xs font-mono font-bold text-[#008c87] focus:outline-none focus:border-[#00afa9]"
+                        />
+                        <input
+                          type="text"
+                          value={step.period}
+                          onChange={(e) => {
+                            const next = extras.nextStepsMilestones.map((m, mIdx) =>
+                              mIdx === idx ? { ...m, period: e.target.value } : m
+                            );
+                            updateOverrides((prev) => ({
+                              ...prev,
+                              nextStepsMilestones: next,
+                            }));
+                          }}
+                          className="rounded border border-[#d0e1e4] bg-white px-2.5 py-1 text-xs font-bold text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={step.title}
+                        onChange={(e) => {
+                          const next = extras.nextStepsMilestones.map((m, mIdx) =>
+                            mIdx === idx ? { ...m, title: e.target.value } : m
+                          );
+                          updateOverrides((prev) => ({
+                            ...prev,
+                            nextStepsMilestones: next,
+                          }));
+                        }}
+                        className="w-full rounded border border-[#d0e1e4] bg-white px-2.5 py-1.5 text-sm font-black text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                      />
+                      <textarea
+                        value={step.summary}
+                        rows={2}
+                        onChange={(e) => {
+                          const next = extras.nextStepsMilestones.map((m, mIdx) =>
+                            mIdx === idx ? { ...m, summary: e.target.value } : m
+                          );
+                          updateOverrides((prev) => ({
+                            ...prev,
+                            nextStepsMilestones: next,
+                          }));
+                        }}
+                        className="w-full rounded border border-[#d0e1e4] bg-white px-2.5 py-1.5 text-xs text-[#47585e] leading-relaxed focus:outline-none focus:border-[#00afa9]"
+                      />
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#096475] mb-1">
+                          Livrable :
+                        </label>
+                        <input
+                          type="text"
+                          value={step.deliverable}
+                          onChange={(e) => {
+                            const next = extras.nextStepsMilestones.map((m, mIdx) =>
+                              mIdx === idx
+                                ? { ...m, deliverable: e.target.value }
+                                : m
+                            );
+                            updateOverrides((prev) => ({
+                              ...prev,
+                              nextStepsMilestones: next,
+                            }));
+                          }}
+                          className="w-full rounded border border-[#d0e1e4] bg-white px-2.5 py-1 text-xs text-[#1d2b30] focus:outline-none focus:border-[#00afa9]"
+                        />
+                      </div>
                     </div>
-                    <h3 className="text-base font-black text-[#096475] mb-1.5">
-                      {step.title}
-                    </h3>
-                    <p className="text-xs text-[#47585e] leading-relaxed mb-3 print:mb-2">
-                      {step.summary}
-                    </p>
-                  </div>
-                  <div className="pt-2.5 border-t border-[#d8e8ea] text-xs text-[#1d2b30] leading-relaxed">
-                    <strong className="text-[#096475]">Livrable :</strong>{' '}
-                    {step.deliverable}
+                  ) : null}
+
+                  <div
+                    className={
+                      editMode
+                        ? 'hidden print:flex print:flex-1 print:flex-col print:justify-between'
+                        : 'flex-1 flex flex-col justify-between'
+                    }
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <span className="text-xs font-mono font-bold text-[#008c87]">
+                          {step.badge}
+                        </span>
+                        <span className="text-xs font-bold text-[#096475]">
+                          {step.period}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-black text-[#096475] mb-1.5">
+                        {step.title}
+                      </h3>
+                      <p className="text-xs text-[#47585e] leading-relaxed mb-3 print:mb-2">
+                        {step.summary}
+                      </p>
+                    </div>
+                    <div className="pt-2.5 border-t border-[#d8e8ea] text-xs text-[#1d2b30] leading-relaxed">
+                      <strong className="text-[#096475]">Livrable :</strong>{' '}
+                      {step.deliverable}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -1307,49 +2080,204 @@ export const ReportView: React.FC<Props> = ({
 
             {/* 3-Day Planning Blueprint for 12 Participants */}
             <div className="rounded-2xl border border-[#d8e7e9] border-t-2 border-t-[#096475] bg-white p-5 print:p-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4 print:mb-3">
+              {editMode ? (
+                <div className="no-print grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                  <input
+                    type="text"
+                    value={extras.januaryPlanningMeta.title}
+                    onChange={(e) =>
+                      updateOverrides((prev) => ({
+                        ...prev,
+                        januaryPlanningMeta: {
+                          ...extras.januaryPlanningMeta,
+                          title: e.target.value,
+                        },
+                      }))
+                    }
+                    className="rounded-lg border border-[#d0e1e4] bg-[#fafcfd] px-3 py-1.5 text-sm font-black text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                  />
+                  <input
+                    type="text"
+                    value={extras.januaryPlanningMeta.subtitle}
+                    onChange={(e) =>
+                      updateOverrides((prev) => ({
+                        ...prev,
+                        januaryPlanningMeta: {
+                          ...extras.januaryPlanningMeta,
+                          subtitle: e.target.value,
+                        },
+                      }))
+                    }
+                    className="rounded-lg border border-[#d0e1e4] bg-[#fafcfd] px-3 py-1.5 text-xs font-bold text-[#008c87] focus:outline-none focus:border-[#00afa9]"
+                  />
+                </div>
+              ) : null}
+
+              <div
+                className={`${
+                  editMode ? 'hidden print:flex' : 'flex'
+                } flex-wrap items-baseline justify-between gap-2 mb-4 print:mb-3`}
+              >
                 <h3 className="text-base font-black text-[#096475]">
-                  {JANUARY_PLANNING_META.title}
+                  {extras.januaryPlanningMeta.title}
                 </h3>
                 <span className="text-xs font-bold text-[#008c87]">
-                  {JANUARY_PLANNING_META.subtitle}
+                  {extras.januaryPlanningMeta.subtitle}
                 </span>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 print-grid-3 gap-4 print:gap-3">
-                {JANUARY_PLANNING_DAYS.map((item) => (
+                {extras.januaryPlanningDays.map((item, dIdx) => (
                   <div
-                    key={item.day}
+                    key={item.day + dIdx}
                     className="rounded-xl border border-[#dce9eb] bg-[#fafcfd] overflow-hidden flex flex-col justify-between"
                   >
-                    <div>
-                      <div className="bg-[#eef7f8] px-3.5 py-2 border-b border-[#e1eff1] flex items-center justify-between gap-2">
-                        <span className="text-xs font-mono font-black text-[#096475]">
-                          {item.day}
-                        </span>
-                        <span className="text-[11px] font-semibold text-[#008c87]">
-                          {item.format}
-                        </span>
-                      </div>
-                      <div className="p-3.5 print:p-3">
-                        <h4 className="text-sm font-black text-[#096475] mb-2">
-                          {item.title}
-                        </h4>
-
-                        <div className="space-y-1.5 text-xs text-[#334155] leading-relaxed">
-                          <p>
-                            <strong className="text-[#096475]">Matin :</strong> {item.morning}
-                          </p>
-                          <p>
-                            <strong className="text-[#096475]">Après-midi :</strong>{' '}
-                            {item.afternoon}
-                          </p>
+                    {editMode ? (
+                      <div className="no-print p-3 space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={item.day}
+                            onChange={(e) => {
+                              const next = extras.januaryPlanningDays.map((d, idx) =>
+                                idx === dIdx ? { ...d, day: e.target.value } : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                januaryPlanningDays: next,
+                              }));
+                            }}
+                            className="rounded border border-[#d0e1e4] bg-white px-2 py-1 text-xs font-mono font-black text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                          />
+                          <input
+                            type="text"
+                            value={item.format}
+                            onChange={(e) => {
+                              const next = extras.januaryPlanningDays.map((d, idx) =>
+                                idx === dIdx ? { ...d, format: e.target.value } : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                januaryPlanningDays: next,
+                              }));
+                            }}
+                            className="rounded border border-[#d0e1e4] bg-white px-2 py-1 text-[11px] font-semibold text-[#008c87] focus:outline-none focus:border-[#00afa9]"
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={item.title}
+                          onChange={(e) => {
+                            const next = extras.januaryPlanningDays.map((d, idx) =>
+                              idx === dIdx ? { ...d, title: e.target.value } : d
+                            );
+                            updateOverrides((prev) => ({
+                              ...prev,
+                              januaryPlanningDays: next,
+                            }));
+                          }}
+                          className="w-full rounded border border-[#d0e1e4] bg-white px-2.5 py-1 text-xs font-black text-[#096475] focus:outline-none focus:border-[#00afa9]"
+                        />
+                        <div>
+                          <label className="block text-[10px] font-bold text-[#096475] mb-0.5">
+                            Matin :
+                          </label>
+                          <textarea
+                            value={item.morning}
+                            rows={2}
+                            onChange={(e) => {
+                              const next = extras.januaryPlanningDays.map((d, idx) =>
+                                idx === dIdx ? { ...d, morning: e.target.value } : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                januaryPlanningDays: next,
+                              }));
+                            }}
+                            className="w-full rounded border border-[#d0e1e4] bg-white px-2 py-1 text-xs text-[#334155] focus:outline-none focus:border-[#00afa9]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-[#096475] mb-0.5">
+                            Après-midi :
+                          </label>
+                          <textarea
+                            value={item.afternoon}
+                            rows={2}
+                            onChange={(e) => {
+                              const next = extras.januaryPlanningDays.map((d, idx) =>
+                                idx === dIdx
+                                  ? { ...d, afternoon: e.target.value }
+                                  : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                januaryPlanningDays: next,
+                              }));
+                            }}
+                            className="w-full rounded border border-[#d0e1e4] bg-white px-2 py-1 text-xs text-[#334155] focus:outline-none focus:border-[#00afa9]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold text-[#008c87] mb-0.5">
+                            Cap visé :
+                          </label>
+                          <input
+                            type="text"
+                            value={item.outcome}
+                            onChange={(e) => {
+                              const next = extras.januaryPlanningDays.map((d, idx) =>
+                                idx === dIdx ? { ...d, outcome: e.target.value } : d
+                              );
+                              updateOverrides((prev) => ({
+                                ...prev,
+                                januaryPlanningDays: next,
+                              }));
+                            }}
+                            className="w-full rounded border border-[#d0e1e4] bg-white px-2 py-1 text-xs text-[#1d2b30] focus:outline-none focus:border-[#00afa9]"
+                          />
                         </div>
                       </div>
-                    </div>
+                    ) : null}
 
-                    <div className="px-3.5 py-2.5 bg-[#f4fafa] border-t border-[#e1eff1] text-xs text-[#1d2b30] leading-relaxed">
-                      <strong className="text-[#008c87]">Cap visé :</strong> {item.outcome}
+                    <div
+                      className={
+                        editMode
+                          ? 'hidden print:flex print:flex-1 print:flex-col print:justify-between'
+                          : 'flex-1 flex flex-col justify-between'
+                      }
+                    >
+                      <div>
+                        <div className="bg-[#eef7f8] px-3.5 py-2 border-b border-[#e1eff1] flex items-center justify-between gap-2">
+                          <span className="text-xs font-mono font-black text-[#096475]">
+                            {item.day}
+                          </span>
+                          <span className="text-[11px] font-semibold text-[#008c87]">
+                            {item.format}
+                          </span>
+                        </div>
+                        <div className="p-3.5 print:p-3">
+                          <h4 className="text-sm font-black text-[#096475] mb-2">
+                            {item.title}
+                          </h4>
+
+                          <div className="space-y-1.5 text-xs text-[#334155] leading-relaxed">
+                            <p>
+                              <strong className="text-[#096475]">Matin :</strong>{' '}
+                              {item.morning}
+                            </p>
+                            <p>
+                              <strong className="text-[#096475]">Après-midi :</strong>{' '}
+                              {item.afternoon}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="px-3.5 py-2.5 bg-[#f4fafa] border-t border-[#e1eff1] text-xs text-[#1d2b30] leading-relaxed">
+                        <strong className="text-[#008c87]">Cap visé :</strong>{' '}
+                        {item.outcome}
+                      </div>
                     </div>
                   </div>
                 ))}

@@ -1,9 +1,3 @@
-import {
-  JANUARY_PLANNING_DAYS,
-  JANUARY_PLANNING_META,
-  NEXT_STEPS_HEADLINE,
-  NEXT_STEPS_MILESTONES,
-} from '../data/nextStepsPlan';
 import { CohortAnalysis, ReportConfig } from '../types/dashboard';
 import { getConnecteoLogoDataUri } from './connecteoLogo';
 import {
@@ -12,6 +6,7 @@ import {
   CLOSING_SLIDE_DEFAULTS,
   splitCoverTitle,
 } from './connecteoSlides';
+import { resolveReportContent } from './reportOverrides';
 
 function esc(value: string): string {
   return String(value || '')
@@ -80,11 +75,12 @@ function buildInlineSlopeSvg(analysis: CohortAnalysis): string {
 }
 
 export function buildStandaloneReportHtml(
-  analysis: CohortAnalysis,
+  rawAnalysis: CohortAnalysis,
   config: ReportConfig,
   groupLabel: string,
   todayLabel: string
 ): string {
+  const { analysis, extras } = resolveReportContent(rawAnalysis, config);
   const logoDataUri = getConnecteoLogoDataUri();
   const slopeSvg = buildInlineSlopeSvg(analysis);
   const coverArtworkSvg = buildCoverArtworkSvgString();
@@ -482,9 +478,9 @@ export function buildStandaloneReportHtml(
           </div>
           <span class="sec-sub">Décembre → Janvier</span>
         </div>
-        <p style="font-size:14px;color:#334155;margin:0 0 14px;line-height:1.55;">${esc(NEXT_STEPS_HEADLINE)}</p>
+        <p style="font-size:14px;color:#334155;margin:0 0 14px;line-height:1.55;">${esc(extras.nextStepsHeadline)}</p>
         <div class="rec-grid" style="margin-bottom:14px;">
-          ${NEXT_STEPS_MILESTONES.map(
+          ${extras.nextStepsMilestones.map(
             (step, idx) => `
             <div style="border:1px solid #d6e6e8;border-top:2px solid ${idx === 0 ? '#00afa9' : '#096475'};border-radius:12px;padding:14px;background:#f5fbfb;display:flex;flex-direction:column;justify-content:space-between;">
               <div>
@@ -501,11 +497,11 @@ export function buildStandaloneReportHtml(
         </div>
         <div style="border:1px solid #d8e7e9;border-top:2px solid #096475;border-radius:14px;padding:14px;background:#ffffff;">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
-            <h3 style="margin:0;font-size:15px;font-weight:900;color:#096475;">${esc(JANUARY_PLANNING_META.title)}</h3>
-            <span style="font-size:12px;font-weight:700;color:#008c87;">${esc(JANUARY_PLANNING_META.subtitle)}</span>
+            <h3 style="margin:0;font-size:15px;font-weight:900;color:#096475;">${esc(extras.januaryPlanningMeta.title)}</h3>
+            <span style="font-size:12px;font-weight:700;color:#008c87;">${esc(extras.januaryPlanningMeta.subtitle)}</span>
           </div>
           <div class="plan-grid">
-            ${JANUARY_PLANNING_DAYS.map(
+            ${extras.januaryPlanningDays.map(
               (item) => `
               <div style="border:1px solid #dce9eb;border-radius:10px;overflow:hidden;background:#fafcfd;display:flex;flex-direction:column;justify-content:space-between;">
                 <div>

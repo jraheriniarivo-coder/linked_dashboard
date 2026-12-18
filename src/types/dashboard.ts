@@ -36,6 +36,49 @@ export interface Observation {
 
 export type ObservationsMap = Record<string, Observation>;
 
+export interface RoadmapDayItem {
+  day: string;
+  title: string;
+  summary: string;
+}
+
+export interface LearnerTextOverride {
+  automatedSummary?: string;
+  operationalAdvice?: string;
+}
+
+export interface ReportTextOverrides {
+  executiveHeadline?: string;
+  executiveNarrativeText?: string;
+  pullQuote?: string;
+  roadmapDays?: RoadmapDayItem[];
+  roadmapSummary?: string;
+  moduleNarrative?: string;
+  transferNarrative?: string;
+  recommendations?: CohortRecommendation[];
+  learnerOverrides?: Record<string, LearnerTextOverride>;
+  nextStepsHeadline?: string;
+  nextStepsMilestones?: Array<{
+    badge: string;
+    period: string;
+    title: string;
+    summary: string;
+    deliverable: string;
+  }>;
+  januaryPlanningMeta?: {
+    title: string;
+    subtitle: string;
+  };
+  januaryPlanningDays?: Array<{
+    day: string;
+    format: string;
+    title: string;
+    morning: string;
+    afternoon: string;
+    outcome: string;
+  }>;
+}
+
 export interface ReportConfig {
   reportTitle: string;
   clientName: string;
@@ -57,6 +100,7 @@ export interface ReportConfig {
   includeActionPlan: boolean;
   includeIndividualNarratives: boolean;
   includeNextSteps: boolean;
+  textOverrides?: ReportTextOverrides;
 }
 
 export interface ModuleMetric {
